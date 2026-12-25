@@ -32,7 +32,9 @@ int mrbwrite_cmd_mode();
 #include "mrbc_pico_break.h"
 
 #if PICO_CYW43_SUPPORTED
+#include "pico/cyw43_arch.h"
 #include "mrbc_pico_cyw43.h"
+#include "mrbwrite_ble.h"
 #endif
 
 //*********************************************
@@ -66,6 +68,14 @@ int main() {
     return -1;
   }
 
+#if PICO_CYW43_SUPPORTED
+  // CYW43ドライバおよびBLE書き込み機能の初期化
+  if (cyw43_arch_init()) {
+    panic("cyw43_arch_init() failed");
+  }
+  mrbwrite_ble_init();
+#endif
+
   //************************************
   // mrbcwrite モード
   //************************************
@@ -81,6 +91,9 @@ int main() {
       break; // mrbwriteコマンドモードを抜けた場合は即座に実行モードに入る
     }
   }
+#if PICO_CYW43_SUPPORTED
+  mrbwrite_ble_set_exec_mode(true);
+#endif
   // 書き込みモード終了
   printf("Kani-Board, End mrbwrite mode\r\n");
   printf("Kani-Board, mruby/c v4.0 start\r\n");
@@ -188,6 +201,80 @@ int main() {
 // main関数で使われるユーティリティ
 // ************************************
 
+/** @brief バイトコード受信とVFS保存の共通処理
+
+  write / write_libコマンドでバイトコード本体を受信し，CRC16検証後にVFSへ保存する．
+
+  @param prefix 保存先ファイル名の接頭辞（"task" または "lib"）
+  @param buffer_size 受信するバイトコードのサイズ
+  @param crc 期待されるCRC16値（未指定時は-1）
+*/
+static void mrbwrite_receive_and_save(const char *prefix, uint32_t buffer_size, int32_t crc) {
+  char filename[16];
+  uint32_t size = 0;
+  for (int i = 1; ; i++) {
+    snprintf(filename, sizeof(filename), "%s_%02d.mrbc", prefix, i);
+    if (vfs_stat_size(filename, &size) < 0) {
+      break;
+    }
+  }
+
+  uint8_t *buffer = calloc(buffer_size, sizeof(uint8_t));
+  uint32_t read_count = 0;
+  bool ble_aborted = false;
+
+#if PICO_CYW43_SUPPORTED
+  mrbwrite_ble_begin_bytecode_rx();
+  uint32_t byte_timeout_ms = mrbwrite_ble_was_rx_seen() ? 5000 : 60000;
+#else
+  uint32_t byte_timeout_ms = 60000;
+#endif
+
+  printf("+OK Write bytecode\r\n");
+
+  // バイトコードの連続読み込み（50msポーリングでBLE切断・セッション中断を検知）
+  for (; read_count < buffer_size; read_count++) {
+    uint32_t waited_ms = 0;
+    int input = PICO_ERROR_TIMEOUT;
+    while (waited_ms < byte_timeout_ms) {
+      input = getchar_timeout_us(50 * 1000);
+      if (input != PICO_ERROR_TIMEOUT) {
+        break;
+      }
+#if PICO_CYW43_SUPPORTED
+      if (mrbwrite_ble_was_rx_seen()) {
+        byte_timeout_ms = 5000;
+        if (!mrbwrite_ble_is_connected() || mrbwrite_ble_is_session_aborted()) {
+          ble_aborted = true;
+          break;
+        }
+      }
+#endif
+      waited_ms += 50;
+    }
+    if (input == PICO_ERROR_TIMEOUT || ble_aborted) {
+      break;
+    }
+    buffer[read_count] = (uint8_t)(input & 0xFF);
+  }
+
+  // 書き込み結果の判定とファイル保存
+  if (ble_aborted) {
+    printf("-ERR BLE disconnected while reading bytecode. Expected %d bytes, got %d bytes.\r\n", buffer_size, read_count);
+  } else if (read_count != buffer_size) {
+    printf("-ERR Timeout while reading bytecode. Expected %d bytes, got %d bytes.\r\n", buffer_size, read_count);
+  } else if (crc >= 0 && mrbwrite_crc16(buffer, buffer_size) != (uint16_t)crc) {
+    printf("-ERR CRC mismatch.\r\n");
+  } else {
+    vfs_write(filename, buffer, buffer_size);
+    printf("+DONE\r\n");
+  }
+  free(buffer);
+#if PICO_CYW43_SUPPORTED
+  mrbwrite_ble_end_bytecode_rx();
+#endif
+}
+
 /** @brief mrbwriteコマンドモードのメイン処理
 
   ユーザからのコマンドを受け付け，適切な処理を実行する．
@@ -201,6 +288,9 @@ int mrbwrite_cmd_mode() {
   uint8_t *buffer = NULL;
   int32_t crc = -1;
   // バッファの初期化とコマンド入力の受付
+#if PICO_CYW43_SUPPORTED
+  mrbwrite_ble_clear_rx_seen();
+#endif
   int cmd = mrbwrite_get_cmd((uint32_t)3600 * 1000 * 1000, &buffer_size, &crc); // 1時間のタイムアウト
 
   // コマンドエラーでは処理継続
@@ -218,86 +308,35 @@ int mrbwrite_cmd_mode() {
   // リセットコマンドの処理
   if (cmd == MRBWRITE_RESET) {
     printf("+OK\r\n");
+    stdio_flush();
+#if PICO_CYW43_SUPPORTED
+    mrbwrite_ble_flush_tx(500);
+    sleep_ms(100);
+    mrbwrite_ble_disconnect();
+    sleep_ms(50);
+#endif
     watchdog_reboot(0, 0, 100);
-    return 0;
+    while (1) {
+      sleep_ms(10);
+    }
   }
 
   // 実行コマンドの処理
   if (cmd == MRBWRITE_EXECUTE) {
     printf("+OK\r\n");
+    stdio_flush();
+#if PICO_CYW43_SUPPORTED
+    mrbwrite_ble_flush_tx(500);
+#endif
     return 0;
   }
   // バイトコード書き込みコマンドの処理
   if (cmd == MRBWRITE_WRITE) {
-    // 書き込み先の決定
-    char filename[16];
-    uint32_t size = 0;
-    for (int i = 1; ; i++) {
-      snprintf(filename, sizeof(filename), "task_%02d.mrbc", i);
-      if (vfs_stat_size(filename, &size) < 0) {
-        break;
-      }
-    }
-
-    buffer = calloc(buffer_size, sizeof(uint8_t));
-    uint32_t read_count = 0;
-    printf("+OK Write bytecode\r\n");
-
-    // バイトコードの連続読み込み
-    for (; read_count < buffer_size; read_count++) {
-      int input = getchar_timeout_us(60 * 1000 * 1000);
-      if (input == PICO_ERROR_TIMEOUT) {
-        break;
-      }
-      buffer[read_count] = (uint8_t)(input & 0xFF);
-    }
-
-    // 書き込み結果の判定とファイル保存
-    if (read_count != buffer_size) {
-      printf("-ERR Timeout while reading bytecode. Expected %d bytes, got %d bytes.\r\n", buffer_size, read_count);
-    } else if (crc >= 0 && mrbwrite_crc16(buffer, buffer_size) != (uint16_t)crc) {
-      printf("-ERR CRC mismatch.\r\n");
-    } else {
-      vfs_write(filename, buffer, buffer_size);
-      printf("+DONE\r\n");
-    }
-    free(buffer);
+    mrbwrite_receive_and_save("task", buffer_size, crc);
   }
   // ライブラリバイトコード書き込みコマンドの処理
   if (cmd == MRBWRITE_WRITE_LIB) {
-    // 書き込み先の決定
-    char filename[16];
-    uint32_t size = 0;
-    for (int i = 1; ; i++) {
-      snprintf(filename, sizeof(filename), "lib_%02d.mrbc", i);
-      if (vfs_stat_size(filename, &size) < 0) {
-        break;
-      }
-    }
-
-    buffer = calloc(buffer_size, sizeof(uint8_t));
-    uint32_t read_count = 0;
-    printf("+OK Write bytecode\r\n");
-
-    // バイトコードの連続読み込み
-    for (; read_count < buffer_size; read_count++) {
-      int input = getchar_timeout_us(60 * 1000 * 1000);
-      if (input == PICO_ERROR_TIMEOUT) {
-        break;
-      }
-      buffer[read_count] = (uint8_t)(input & 0xFF);
-    }
-
-    // 書き込み結果の判定とファイル保存
-    if (read_count != buffer_size) {
-      printf("-ERR Timeout while reading bytecode. Expected %d bytes, got %d bytes.\r\n", buffer_size, read_count);
-    } else if (crc >= 0 && mrbwrite_crc16(buffer, buffer_size) != (uint16_t)crc) {
-      printf("-ERR CRC mismatch.\r\n");
-    } else {
-      vfs_write(filename, buffer, buffer_size);
-      printf("+DONE\r\n");
-    }
-    free(buffer);
+    mrbwrite_receive_and_save("lib", buffer_size, crc);
   }
   // ファイル消去コマンドの処理
   if (cmd == MRBWRITE_CLEAR) {

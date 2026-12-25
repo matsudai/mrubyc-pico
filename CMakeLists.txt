@@ -83,12 +83,16 @@ if (PICO_CYW43_SUPPORTED)
 
   target_sources(main PUBLIC
     main/mrbc_pico_cyw43.c
+    main/mrbwrite_ble.c
   )
 
   target_link_libraries(main
     pico_cyw43_arch_lwip_threadsafe_background
     pico_lwip_mbedtls
     pico_mbedtls
+    pico_btstack_ble
+    pico_btstack_cyw43
+    pico_unique_id
   )
 endif()
 
@@ -124,3 +128,15 @@ pico_enable_stdio_uart(main 0)
 
 # make後に.uf2ファイルを出力
 pico_add_extra_outputs(main)
+
+# ファームウェアサイズがFLASH_TARGET_OFFSET（1MiB）を超過していないか検査
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/check_flash_size.cmake" [=[
+file(SIZE "${FILE}" BIN_SIZE)
+if(BIN_SIZE GREATER LIMIT)
+  message(FATAL_ERROR "main.bin (${BIN_SIZE} bytes) exceeds FLASH_TARGET_OFFSET (${LIMIT} bytes)")
+endif()
+]=])
+add_custom_command(TARGET main POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -DFILE=$<TARGET_FILE_DIR:main>/main.bin -DLIMIT=1048576 -P "${CMAKE_CURRENT_BINARY_DIR}/check_flash_size.cmake"
+  COMMENT "Checking firmware size against FLASH_TARGET_OFFSET (1MiB)"
+)

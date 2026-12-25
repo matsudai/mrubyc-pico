@@ -1,0 +1,45 @@
+/*! @file
+  @brief BTstackの設定
+
+  Pico W / Pico 2 WのBLE Peripheral（mrbwrite BLE書き込み）向けの最小構成．
+*/
+
+#ifndef _PICO_BTSTACK_CONFIG_H
+#define _PICO_BTSTACK_CONFIG_H
+
+// BLE Peripheral機能
+#ifndef ENABLE_BLE
+#define ENABLE_BLE
+#endif
+#define ENABLE_LE_PERIPHERAL
+#define ENABLE_LE_DATA_LENGTH_EXTENSION
+
+// HCI / ATT / L2CAP バッファ・接続数設定
+#define HCI_OUTGOING_PRE_BUFFER_SIZE 4
+#define HCI_ACL_PAYLOAD_SIZE (255 + 4)
+#define HCI_ACL_CHUNK_SIZE_ALIGNMENT 4
+#define MAX_NR_HCI_CONNECTIONS 1
+#define MAX_NR_L2CAP_CHANNELS 0
+#define MAX_NR_L2CAP_SERVICES 0
+#define MAX_NR_SM_LOOKUP_ENTRIES 1
+#define MAX_ATT_DB_SIZE 256
+
+// コントローラ・ホスト間フロー制御
+#define HCI_RESET_RESEND_TIMEOUT_MS 1000
+#define MAX_NR_CONTROLLER_ACL_BUFFERS 3
+#define MAX_NR_CONTROLLER_SCO_PACKETS 3
+#define ENABLE_HCI_CONTROLLER_TO_HOST_FLOW_CONTROL
+#define HCI_HOST_ACL_PACKET_LEN 1024
+#define HCI_HOST_ACL_PACKET_NUM 3
+#define HCI_HOST_SCO_PACKET_LEN 120
+#define HCI_HOST_SCO_PACKET_NUM 3
+
+// NVM設定（pico_btstack_cyw43のTLV初期化用）
+#define NVM_NUM_DEVICE_DB_ENTRIES 4
+
+// プラットフォーム設定（ログ出力はENABLE_LOG_*未定義で無効化）
+#define HAVE_EMBEDDED_TIME_MS
+#define HAVE_ASSERT
+#define ENABLE_PRINTF_HEXDUMP
+
+#endif // _PICO_BTSTACK_CONFIG_H

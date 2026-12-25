@@ -12,7 +12,7 @@
 #include <stdlib.h>
 
 // フラッシュストレージオフセット（プログラムコード後から開始）
-#define FLASH_TARGET_OFFSET (768 * 1024)
+#define FLASH_TARGET_OFFSET (1024 * 1024)
 
 // ファイルシステムで使用する変数
 static lfs_t lfs;

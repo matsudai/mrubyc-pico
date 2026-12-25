@@ -694,11 +694,6 @@ static void mrbc_pico_mbedtls_base64_encode(mrb_vm* vm, mrb_value* v, int argc)
 */
 void mrbc_pico_cyw43_gem_init(struct VM* vm)
 {
-  // CYW43ドライバの初期化
-  if (cyw43_arch_init()) {
-    panic("cyw43_arch_init() failed");
-  }
-
   // CYW43 GPIO
   mrbc_define_method(0, mrbc_class_object, "mrbc_pico_cyw43_gpio_put", mrbc_pico_cyw43_gpio_put);
   mrbc_define_method(0, mrbc_class_object, "mrbc_pico_cyw43_gpio_get", mrbc_pico_cyw43_gpio_get);
