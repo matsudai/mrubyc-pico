@@ -13,6 +13,7 @@
 #include "pico/unique_id.h"
 #include "btstack.h"
 #include "ble/att_db_util.h"
+#include "ble/le_device_db.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -71,12 +72,14 @@ static uint16_t tx_cccd_handle = 0;
 
 static volatile hci_con_handle_t con_handle = HCI_CON_HANDLE_INVALID;
 static volatile bool tx_notify_enabled = false;
+static volatile bool pairing_mode = false;
 static volatile bool exec_mode = false;
 static volatile bool ble_rx_seen = false;
 static volatile bool ble_bytecode_rx_active = false;
 static volatile bool ble_session_aborted = false;
 
 static btstack_packet_callback_registration_t hci_cb_reg;
+static btstack_packet_callback_registration_t sm_cb_reg;
 static btstack_context_callback_registration_t tx_can_send_cb;
 static btstack_timer_source_t cccd_disconnect_timer;
 static async_when_pending_worker_t tx_worker;
@@ -327,12 +330,33 @@ static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
         prep_len = 0;
         rx_tail = rx_head;
         tx_tail = tx_head;
+        pairing_mode = false;
         if (!exec_mode) {
           start_advertising();
         }
       }
       break;
     }
+
+    case SM_EVENT_JUST_WORKS_REQUEST: {
+      hci_con_handle_t h = sm_event_just_works_request_get_handle(packet);
+      if (pairing_mode) {
+        sm_just_works_confirm(h);
+      } else {
+        sm_bonding_decline(h);
+      }
+      break;
+    }
+
+    case SM_EVENT_NUMERIC_COMPARISON_REQUEST: {
+      hci_con_handle_t h = sm_event_numeric_comparison_request_get_handle(packet);
+      sm_bonding_decline(h);
+      break;
+    }
+
+    case SM_EVENT_PAIRING_COMPLETE:
+      pairing_mode = false;
+      break;
 
     default:
       break;
@@ -356,6 +380,8 @@ void mrbwrite_ble_init(void) {
 
   l2cap_init();
   sm_init();
+  sm_set_io_capabilities(IO_CAPABILITY_NO_INPUT_NO_OUTPUT);
+  sm_set_authentication_requirements(SM_AUTHREQ_BONDING | SM_AUTHREQ_SECURE_CONNECTION);
 
   att_db_util_init();
   att_db_util_add_service_uuid16(ORG_BLUETOOTH_SERVICE_GENERIC_ACCESS);
@@ -368,12 +394,12 @@ void mrbwrite_ble_init(void) {
   rx_handle = att_db_util_add_characteristic_uuid128(
     RX_UUID,
     ATT_PROPERTY_WRITE | ATT_PROPERTY_WRITE_WITHOUT_RESPONSE | ATT_PROPERTY_DYNAMIC,
-    ATT_SECURITY_NONE, ATT_SECURITY_NONE, NULL, 0
+    ATT_SECURITY_NONE, ATT_SECURITY_ENCRYPTED, NULL, 0
   );
   tx_handle = att_db_util_add_characteristic_uuid128(
     TX_UUID,
     ATT_PROPERTY_NOTIFY | ATT_PROPERTY_DYNAMIC,
-    ATT_SECURITY_NONE, ATT_SECURITY_NONE, NULL, 0
+    ATT_SECURITY_ENCRYPTED, ATT_SECURITY_ENCRYPTED, NULL, 0
   );
   tx_cccd_handle = (uint16_t)(tx_handle + 1);
 
@@ -381,6 +407,8 @@ void mrbwrite_ble_init(void) {
 
   hci_cb_reg.callback = &packet_handler;
   hci_add_event_handler(&hci_cb_reg);
+  sm_cb_reg.callback = &packet_handler;
+  sm_add_event_handler(&sm_cb_reg);
   att_server_register_packet_handler(&packet_handler);
 
   tx_worker.do_work = tx_worker_fn;
@@ -474,5 +502,35 @@ void mrbwrite_ble_disconnect(void) {
   if (con_handle != HCI_CON_HANDLE_INVALID) {
     gap_disconnect(con_handle);
   }
+  cyw43_arch_lwip_end();
+}
+
+/** @brief BLEペアリング受付モードの切替
+
+  @param enable trueでペアリング要求を受け入れる
+*/
+void mrbwrite_ble_set_pairing_mode(bool enable) {
+  pairing_mode = enable;
+}
+
+/** @brief BLEボンディング情報の全消去
+
+  保存されているボンディング情報をすべて削除し，接続中の場合は切断する．
+*/
+void mrbwrite_ble_clear_bonds(void) {
+  cyw43_arch_lwip_begin();
+  int max = le_device_db_max_count();
+  for (int i = 0; i < max; i++) {
+    int addr_type = BD_ADDR_TYPE_UNKNOWN;
+    bd_addr_t addr;
+    le_device_db_info(i, &addr_type, addr, NULL);
+    if (addr_type != BD_ADDR_TYPE_UNKNOWN) {
+      gap_delete_bonding((bd_addr_type_t)addr_type, addr);
+    }
+  }
+  if (con_handle != HCI_CON_HANDLE_INVALID) {
+    gap_disconnect(con_handle);
+  }
+  pairing_mode = false;
   cyw43_arch_lwip_end();
 }

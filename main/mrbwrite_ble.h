@@ -28,4 +28,10 @@ void mrbwrite_ble_flush_tx(uint32_t timeout_ms);
 // BLE接続の明示切断
 void mrbwrite_ble_disconnect(void);
 
+// BLEペアリング受付モードの切替（USB専用コマンドから呼び出す）
+void mrbwrite_ble_set_pairing_mode(bool enable);
+
+// BLEボンディング情報の全消去（接続中の場合は切断も行う）
+void mrbwrite_ble_clear_bonds(void);
+
 #endif // MRBWRITE_BLE_H

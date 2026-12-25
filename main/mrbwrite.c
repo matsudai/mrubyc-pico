@@ -86,6 +86,10 @@ int mrbwrite_get_cmd (uint32_t timeout_us, uint32_t *size, int32_t *crc) {
     return MRBWRITE_SHOWPROG;
   } else if (memcmp(buffer, "verify\r\n", 8) == 0) {
     return MRBWRITE_VERIFY;
+  } else if (memcmp(buffer, "pair_on\r\n", 9) == 0) {
+    return MRBWRITE_PAIR_ON;
+  } else if (memcmp(buffer, "pair_clear\r\n", 12) == 0) {
+    return MRBWRITE_PAIR_CLEAR;
   }
 
   return MRBWRITE_ILLEGAL;

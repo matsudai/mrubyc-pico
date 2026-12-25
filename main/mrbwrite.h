@@ -15,7 +15,9 @@ enum mrbwrite_command_t {
   MRBWRITE_HELP = 6, // コマンド一覧表示（人間用）
   MRBWRITE_VERSION = 7, // バージョン表示
   MRBWRITE_SHOWPROG = 8, // 書き込み済みプログラムサイズ表示（人間用）
-  MRBWRITE_VERIFY = 9 // バイトコード検証 [DEPRECATED] mrbwrite v1.3で削除
+  MRBWRITE_VERIFY = 9, // バイトコード検証 [DEPRECATED] mrbwrite v1.3で削除
+  MRBWRITE_PAIR_ON = 10, // BLEペアリング受付ON（USB専用）
+  MRBWRITE_PAIR_CLEAR = 11 // BLEボンディング情報全消去（USB専用）
 };
 
 // ユーザー入力のコマンド番号取得

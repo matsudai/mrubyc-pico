@@ -84,7 +84,22 @@ int main() {
   // b. BOOTSELボタンが押された場合は実行モードに入る．
   printf("Kani-Board, Please push Enter key to mrbwite mode\r\n");
   while (!bootsel_get()) {
+#if PICO_CYW43_SUPPORTED
+    mrbwrite_ble_clear_rx_seen();
+#endif
     int cmd = mrbwrite_get_cmd(10 * 1000, NULL, NULL); // 10ミリ秒のタイムアウト
+#if PICO_CYW43_SUPPORTED
+    if (cmd == MRBWRITE_PAIR_ON && !mrbwrite_ble_was_rx_seen()) {
+      mrbwrite_ble_set_pairing_mode(true);
+      printf("+OK pair_on\r\n");
+      continue;
+    }
+    if (cmd == MRBWRITE_PAIR_CLEAR && !mrbwrite_ble_was_rx_seen()) {
+      mrbwrite_ble_clear_bonds();
+      printf("+OK pair_clear\r\n");
+      continue;
+    }
+#endif
     if (cmd == MRBWRITE_COMMAND_MODE) {
       printf("+OK mruby/c\r\n");
       while (mrbwrite_cmd_mode());
@@ -292,6 +307,28 @@ int mrbwrite_cmd_mode() {
   mrbwrite_ble_clear_rx_seen();
 #endif
   int cmd = mrbwrite_get_cmd((uint32_t)3600 * 1000 * 1000, &buffer_size, &crc); // 1時間のタイムアウト
+
+#if PICO_CYW43_SUPPORTED
+  // BLEペアリング制御コマンドの処理（USB専用）
+  if (cmd == MRBWRITE_PAIR_ON) {
+    if (!mrbwrite_ble_was_rx_seen()) {
+      mrbwrite_ble_set_pairing_mode(true);
+      printf("+OK pair_on\r\n");
+    } else {
+      printf("-ERR USB only\r\n");
+    }
+    return 1;
+  }
+  if (cmd == MRBWRITE_PAIR_CLEAR) {
+    if (!mrbwrite_ble_was_rx_seen()) {
+      mrbwrite_ble_clear_bonds();
+      printf("+OK pair_clear\r\n");
+    } else {
+      printf("-ERR USB only\r\n");
+    }
+    return 1;
+  }
+#endif
 
   // コマンドエラーでは処理継続
   if (cmd == MRBWRITE_ILLEGAL) {
