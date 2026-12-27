@@ -27,4 +27,7 @@ void mrbwrite_showprog(const char *filename, uint8_t* buffer, uint32_t size);
 // バイトコードのCRC16計算
 uint16_t mrbwrite_crc16(const uint8_t *buffer, uint32_t size);
 
+// コマンドモードのメイン処理
+int mrbwrite_cmd_mode();
+
 #endif // MRBWRITE_H
